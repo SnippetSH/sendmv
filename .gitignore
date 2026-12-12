@@ -1,0 +1,10 @@
+testFolder
+.vscode
+image.png
+.sharefolder
+test
+test*.*
+CLAUDE.md
+*.exe
+smv
+sendmv
