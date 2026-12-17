@@ -114,6 +114,19 @@ func UpsertPeers(db *sql.DB, fingerprint, name, addr string) error {
 	return err
 }
 
+func UpdatePeerAddr(db *sql.DB, fingerprint, addr string) (bool, error) {
+	res, err := db.Exec(`
+		UPDATE peers SET addr = ?, updated_at = ? WHERE fingerprint = ?
+	`, addr, time.Now().Unix(), fingerprint)
+
+	if err != nil {
+		return false, err
+	}
+
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 func DeletePeerFromFingerprint(db *sql.DB, fingerprint string) (bool, error) {
 	res, err := db.Exec(`
 		DELETE FROM peers WHERE fingerprint = ?

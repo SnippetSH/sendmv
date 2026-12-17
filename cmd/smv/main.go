@@ -17,6 +17,7 @@ import (
 	"sendmv/internal/shake"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/SnippetSH/ezarg"
@@ -29,6 +30,8 @@ func main() {
 	p.Add("--listen", ezarg.Help("receive files from registered peers"), ezarg.Arg("?<directory>"), ezarg.Optional())
 	p.Add("--register", ezarg.Help("register to a peer (ip or ip:port)"), ezarg.Short("-r"), ezarg.Arg("?<peer IP>"), ezarg.Optional())
 	p.Add("--peer", ezarg.Help("send <file> to <dst>: ~/dir, or D:/dir on a windows peer (e.g. -p 0 ./a.png ~/Desktop)"), ezarg.Short("-p"), ezarg.Arg("<peer IP | peer Index | peer Name>"))
+
+	p.Add("--update", ezarg.Help("change the saved address of a peer (e.g. --update 0 100.64.0.10)"), ezarg.Short("-u"), ezarg.Arg("<peer Index | peer Name> <new IP>"))
 
 	p.Add("--restart", ezarg.Help("start --listen at login: on (default), off, status"), ezarg.Arg("?<on|off|status>"), ezarg.Optional())
 
@@ -77,12 +80,20 @@ func main() {
 		return
 	}
 
+	if p := optString(args, "update"); p != "" {
+		rest := args.Positional()
+		if len(rest) != 1 {
+			exitOnErr("update", errors.New("must input <peer> <new ip>"))
+		}
+		exitOnErr("update", runUpdate(p, rest[0]))
+
+		return
+	}
+
 	if ip, err := args.String("register"); err == nil && ip == "" {
 		exitOnErr("register", runRegisterWait())
 	} else if err == nil && ip != "" {
-		_, err1 := netip.ParseAddr(ip)
-		_, err2 := netip.ParseAddrPort(ip)
-		if err1 != nil && err2 != nil {
+		if !isIPOrIPPort(ip) {
 			exitOnErr("register", fmt.Errorf("%s is not an ip or ip:port", ip))
 		}
 		exitOnErr("register", runRegisterDial(ip))
@@ -154,11 +165,43 @@ func runRestart(mode string, args *ezarg.Args) error {
 	return nil
 }
 
-func resolvePeers(s string) (identity.Peer, error) {
-	if _, err := netip.ParseAddr(s); err == nil {
-		return identity.Peer{Addr: s}, nil
+func isIPOrIPPort(s string) bool {
+	_, err1 := netip.ParseAddr(s)
+	_, err2 := netip.ParseAddrPort(s)
+	return err1 == nil || err2 == nil
+}
+
+// runUpdate changes the address saved for a paired device, given by index or name.
+func runUpdate(target, addr string) error {
+	if isIPOrIPPort(target) {
+		return fmt.Errorf("%s is an address; choose the peer by index or name", target)
 	}
-	if _, err := netip.ParseAddrPort(s); err == nil {
+	if !isIPOrIPPort(addr) {
+		return fmt.Errorf("%s is not an ip or ip:port", addr)
+	}
+	peer, err := resolvePeers(target)
+	if err != nil {
+		return err
+	}
+
+	db, err := identity.OpenAppDB()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	ok, err := identity.UpdatePeerAddr(db, peer.Fingerprint, addr)
+	if err != nil {
+		return fmt.Errorf("update %s: %w", peer.Name, err)
+	}
+	if !ok {
+		return fmt.Errorf("%s is no longer in peers", peer.Name)
+	}
+	fmt.Printf("updated %s: %s -> %s\n", peer.Name, peer.Addr, addr)
+	return nil
+}
+
+func resolvePeers(s string) (identity.Peer, error) {
+	if isIPOrIPPort(s) {
 		return identity.Peer{Addr: s}, nil
 	}
 	db, err := identity.OpenAppDB()
@@ -240,32 +283,58 @@ func optString(args *ezarg.Args, name string) string {
 	return v
 }
 
-func listenPort() (string, error) {
+// networkConfig returns listen_addr and port from config.toml.
+func networkConfig() (addr, port string, err error) {
 	dir, created, err := identity.IdentityEntry()
 	if err != nil {
-		return "", fmt.Errorf("app dir %s: %w", dir, err)
+		return "", "", fmt.Errorf("app dir %s: %w", dir, err)
 	}
 	if created {
 		fmt.Println("created", dir)
 	}
 	cfg, err := identity.LoadConfig(dir)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return strconv.Itoa(cfg.Network.Port), nil
+	return cfg.Network.ListenAddr, strconv.Itoa(cfg.Network.Port), nil
+}
+
+const listenRetryInterval = 5 * time.Second
+
+// wsaEADDRNOTAVAIL is what Windows returns; syscall.EADDRNOTAVAIL does not match it there.
+const wsaEADDRNOTAVAIL = syscall.Errno(10049)
+
+func isAddrNotAvail(err error) bool {
+	return errors.Is(err, syscall.EADDRNOTAVAIL) || errors.Is(err, wsaEADDRNOTAVAIL)
+}
+
+// listenWhenReady waits while addr is not on this machine yet, e.g. when smv starts at login before Tailscale.
+func listenWhenReady(addr, port string) (net.Listener, error) {
+	waiting := false
+	for {
+		ln, err := shake.Listen(addr, port)
+		if err == nil || !isAddrNotAvail(err) {
+			return ln, err
+		}
+		if !waiting {
+			log.Printf("%v; retrying every %v (check network.listen_addr, or that Tailscale is running)", err, listenRetryInterval)
+			waiting = true
+		}
+		time.Sleep(listenRetryInterval)
+	}
 }
 
 func runListen(dst string) error {
-	port, err := listenPort()
+	addr, port, err := networkConfig()
 	if err != nil {
 		return err
 	}
 
-	ln, err := shake.Listen(port)
+	ln, err := listenWhenReady(addr, port)
 	if err != nil {
 		return err
 	}
-	log.Printf("listening on port %s, saving files under %s", port, filepath.Clean(dst))
+	log.Printf("listening on %s, saving files under %s", net.JoinHostPort(addr, port), filepath.Clean(dst))
 
 	for {
 		c, err := ln.Accept()
@@ -316,12 +385,8 @@ func receiveFrom(conn *tls.Conn, dst string) error {
 	return nil
 }
 
-func dial(addr string) (*tls.Conn, error) {
-	port, err := listenPort()
-	if err != nil {
-		return nil, err
-	}
-
+// dial connects to addr (ip or ip:port), using port if addr has none.
+func dial(addr, port string) (*tls.Conn, error) {
 	ip := addr
 	if h, pt, err := net.SplitHostPort(addr); err == nil {
 		ip, port = h, pt
@@ -336,7 +401,11 @@ func dial(addr string) (*tls.Conn, error) {
 }
 
 func runConnect(addr string, file, dst string) error {
-	conn, err := dial(addr)
+	_, port, err := networkConfig()
+	if err != nil {
+		return err
+	}
+	conn, err := dial(addr, port)
 	if err != nil {
 		return err
 	}
@@ -375,18 +444,21 @@ func runConnect(addr string, file, dst string) error {
 	return nil
 }
 
+// registerPort differs from network.port so that pairing works while --listen is running.
+const registerPort = "9001"
+
 func runRegisterWait() error {
-	port, err := listenPort()
+	addr, _, err := networkConfig()
 	if err != nil {
 		return err
 	}
-	ln, err := shake.Listen(port)
+	ln, err := shake.Listen(addr, registerPort)
 	if err != nil {
 		return err
 	}
 	defer ln.Close()
 
-	fmt.Println("waiting for a device to register on port", port)
+	fmt.Println("waiting for a device to register on", net.JoinHostPort(addr, registerPort))
 	conn, err := shake.AcceptOne(ln, true)
 	if err != nil {
 		return err
@@ -397,7 +469,11 @@ func runRegisterWait() error {
 }
 
 func runRegisterDial(addr string) error {
-	conn, err := dial(addr)
+	// Creates the app folder and certificate on first use.
+	if _, _, err := networkConfig(); err != nil {
+		return err
+	}
+	conn, err := dial(addr, registerPort)
 	if err != nil {
 		return err
 	}

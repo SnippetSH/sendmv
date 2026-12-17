@@ -39,11 +39,12 @@ Pairing shows the same 6-digit code on both devices. Answer `y` on both if they 
 
 | Command | What it does |
 |---|---|
-| `smv --register` | Wait for one device to pair, then exit |
-| `smv --register <ip>` | Pair with the device at `<ip>` (or `ip:port`) |
+| `smv --register` | Wait for one device to pair on port `9001`, then exit. Works while `--listen` is running |
+| `smv --register <ip>` | Pair with the device at `<ip>`, which is waiting with `smv --register` (or `ip:port`) |
 | `smv --listen` | Receive files from paired devices until stopped. Files are saved under your home folder |
 | `smv --listen <dir>` | Same, but save under `<dir>` instead of your home folder |
 | `smv -p <peer> <file> <dst>` / `--peer` | Send `<file>` to the folder `<dst>` on `<peer>` (see below) |
+| `smv --update <peer> <ip>` / `-u` | Change the address saved for `<peer>` (an index or a device name) to `<ip>` (or `ip:port`) |
 | `smv --restart` | Start `smv --listen` at login (same as `--restart on`) |
 | `smv --restart off` | Stop starting it at login |
 | `smv --restart status` | Show whether it is registered |
@@ -92,9 +93,21 @@ smv -p 0 ./image.png ~/Desktop
 
 No port forwarding is needed, it works behind CGNAT, and the receiver is never exposed to the internet.
 
+If you already paired over the LAN, pairing again does not change the saved address. Change it on the sender with `smv --update 0 100.64.0.10`.
+
+To accept connections only through Tailscale, set `listen_addr` in the receiver's `config.toml` to the receiver's own Tailscale IP (`tailscale ip -4`) and restart the listener:
+
+```toml
+[network]
+  listen_addr = "100.64.0.10"
+  port = 9900
+```
+
+If that address is not available yet, for example at login before Tailscale has connected, `--listen` keeps retrying until it is.
+
 **Public IP with port forwarding (not recommended).** Forwarding the port on the receiver's router and sending to its public IP also works, but:
 
-- **The public IP changes.** Home connections usually get a dynamic IP. A peer's address is saved when you pair, so once it changes, an index or name points at the old address.
+- **The public IP changes.** Home connections usually get a dynamic IP. A peer's address is saved when you pair, so once it changes, an index or name points at the old address until you run `smv --update`.
 - **CGNAT:** if the WAN address on the router differs from your public IP, your ISP puts you behind another NAT, and port forwarding cannot reach you. Mobile networks are almost always like this.
 - **Testing from inside:** many routers cannot connect to their own public IP from the LAN.
 - **Exposure:** the port is open to the whole internet. `--listen` accepts only paired devices, but `smv --register` (waiting) accepts any device until the codes are compared.
@@ -105,17 +118,17 @@ Everything lives in the app folder: `$SENDMV_HOME` if it is set, otherwise `send
 
 | File | Contents |
 |---|---|
-| `config.toml` | Settings, including the port (`[network] port`, default `9900`) |
+| `config.toml` | Settings, including the port (`[network] port`, default `9900`) and the address to listen on (`[network] listen_addr`, default `0.0.0.0`, every interface) |
 | `cert.pem`, `key.pem` | This device's identity. Deleting them makes it a new device to its peers |
 | `peers.db` | Paired devices: fingerprint, name, address |
 | `smv.log` | Log written by `--listen`. Moved to `smv.log.old` past 5 MB |
 
-A sender connects to the port in its own `config.toml` unless `<peer>` includes one, so keep the port the same on your devices.
+A sender connects to the port in its own `config.toml` unless `<peer>` includes one, so keep the port the same on your devices. Pairing always uses port `9001`, whatever `port` is set to.
 
 ## Notes
 
 - **Who can write where:** a paired device can write anywhere under the receiver's listen folder, and to any drive on a Windows receiver. Pair only your own devices.
-- **Firewall:** the receiver must allow inbound TCP on the port (default `9900`).
+- **Firewall:** the receiver must allow inbound TCP on the port (default `9900`), and on `9001` while pairing.
 - **macOS permissions:** when `smv` runs in the background, macOS asks for permission the first time it writes to Desktop, Documents or Downloads, and asks again after `smv` is reinstalled. Adding `smv` to Full Disk Access in System Settings avoids the prompts.
 
 ## License

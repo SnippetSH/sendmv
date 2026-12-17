@@ -21,7 +21,7 @@ const (
 	confirmTimeout = 2 * time.Minute
 )
 
-func Listen(port string) (net.Listener, error) {
+func Listen(addr, port string) (net.Listener, error) {
 	dir, err := identity.AppDir()
 	if err != nil {
 		return nil, fmt.Errorf("app dir: %w", err)
@@ -32,9 +32,10 @@ func Listen(port string) (net.Listener, error) {
 	}
 	cfg.ClientAuth = tls.RequireAnyClientCert
 
-	ln, err := tls.Listen("tcp", ":"+port, cfg)
+	hostPort := net.JoinHostPort(addr, port)
+	ln, err := tls.Listen("tcp", hostPort, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("listen on port %s: %w", port, err)
+		return nil, fmt.Errorf("listen on %s: %w", hostPort, err)
 	}
 	return ln, nil
 }
