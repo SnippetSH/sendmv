@@ -29,7 +29,7 @@ func main() {
 
 	p.Add("--listen", ezarg.Help("receive files from registered peers"), ezarg.Arg("?<directory>"), ezarg.Optional())
 	p.Add("--register", ezarg.Help("register to a peer (ip or ip:port)"), ezarg.Short("-r"), ezarg.Arg("?<peer IP>"), ezarg.Optional())
-	p.Add("--peer", ezarg.Help("send <file> to <dst>: ~/dir, or D:/dir on a windows peer (e.g. -p 0 ./a.png ~/Desktop)"), ezarg.Short("-p"), ezarg.Arg("<peer IP | peer Index | peer Name>"))
+	p.Add("--peer", ezarg.Help("send <file> to <dst>: ~/dir, or D:/dir on a windows peer (e.g. -p 0 ./a.png ~/Desktop); -p list shows paired devices"), ezarg.Short("-p"), ezarg.Arg("<peer IP | peer Index | peer Name | list>"))
 
 	p.Add("--update", ezarg.Help("change the saved address of a peer (e.g. --update 0 100.64.0.10)"), ezarg.Short("-u"), ezarg.Arg("<peer Index | peer Name> <new IP>"))
 
@@ -66,6 +66,11 @@ func main() {
 	}
 
 	if p := optString(args, "peer"); p != "" {
+		if p == "list" {
+			exitOnErr("peer", runPeerList())
+			return
+		}
+
 		peer, err := resolvePeers(p)
 		if err != nil {
 			exitOnErr("peer", err)
@@ -169,6 +174,27 @@ func isIPOrIPPort(s string) bool {
 	_, err1 := netip.ParseAddr(s)
 	_, err2 := netip.ParseAddrPort(s)
 	return err1 == nil || err2 == nil
+}
+
+// runPeerList prints paired devices with the index that -p and --update take.
+func runPeerList() error {
+	db, err := identity.OpenAppDB()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	peers, err := identity.ListPeers(db)
+	if err != nil {
+		return err
+	}
+	if len(peers) == 0 {
+		fmt.Println("no paired devices")
+		return nil
+	}
+	for i, p := range peers {
+		fmt.Printf("%d: %s (%s)\n", i, p.Name, p.Addr)
+	}
+	return nil
 }
 
 // runUpdate changes the address saved for a paired device, given by index or name.

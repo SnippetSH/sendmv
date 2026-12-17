@@ -36,5 +36,13 @@ func OpenAppDB() (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return OpenDB(dir)
+	db, err := OpenDB(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := CreatePeersTable(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
 }

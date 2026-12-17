@@ -44,6 +44,7 @@ Pairing shows the same 6-digit code on both devices. Answer `y` on both if they 
 | `smv --listen` | Receive files from paired devices until stopped. Files are saved under your home folder |
 | `smv --listen <dir>` | Same, but save under `<dir>` instead of your home folder |
 | `smv -p <peer> <file> <dst>` / `--peer` | Send `<file>` to the folder `<dst>` on `<peer>` (see below) |
+| `smv -p list` | Show paired devices as `index: name (address)` |
 | `smv --update <peer> <ip>` / `-u` | Change the address saved for `<peer>` (an index or a device name) to `<ip>` (or `ip:port`) |
 | `smv --restart` | Start `smv --listen` at login (same as `--restart on`) |
 | `smv --restart off` | Stop starting it at login |
@@ -55,7 +56,7 @@ Pairing shows the same 6-digit code on both devices. Answer `y` on both if they 
 `<peer>` is any of:
 
 - an IP: `192.168.1.10`, or `192.168.1.10:9900` for another port
-- an index: `0` is the first device you paired, `1` the second, ...
+- an index: `0` is the first device you paired, `1` the second, ... (`smv -p list` shows them)
 - a device name: the other device's host name
 
 `<dst>` is a folder on the receiving side. The file keeps its name, and missing folders are created.
