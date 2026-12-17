@@ -6,6 +6,6 @@ test
 test*.*
 CLAUDE.md
 *.exe
-smv
+/smv
 sendmv
 ROADMAP.md
